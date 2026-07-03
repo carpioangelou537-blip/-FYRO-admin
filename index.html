@@ -1,4 +1,4 @@
-   <!DOCTYPE html>
+<!DOCTYPE html>
       <html lang="en">
       <head>
          <meta charset="UTF-8">
@@ -454,6 +454,11 @@
                color: #7c3aed;
             }
 
+            .status-out_for_delivery {
+               background: rgba(201, 154, 60, 0.2);
+               color: #a5720c;
+            }
+
             .status-completed {
                background: rgba(16, 185, 129, 0.15);
                color: #059669;
@@ -854,6 +859,9 @@
                   <a href="#" class="nav-item" data-section="messages" onclick="switchSection('messages', event)">
                      <i class="fas fa-envelope"></i> Chat Messages
                   </a>
+                  <a href="#" class="nav-item" data-section="inquiries" onclick="switchSection('inquiries', event)">
+                     <i class="fas fa-circle-question"></i> Inquiries
+                  </a>
                </div>
 
                <div class="nav-section">
@@ -922,6 +930,7 @@
                               <option value="pending">Pending</option>
                               <option value="confirmed">Confirmed</option>
                               <option value="processing">Processing</option>
+                              <option value="out_for_delivery">Out for Delivery</option>
                               <option value="completed">Completed</option>
                               <option value="cancelled">Cancelled</option>
                            </select>
@@ -1071,9 +1080,14 @@
                      <button onclick="updateOrderStatus('pending')" class="btn-small btn-secondary">Pending</button>
                      <button onclick="updateOrderStatus('confirmed')" class="btn-small btn-info">Confirmed</button>
                      <button onclick="updateOrderStatus('processing')" class="btn-small btn-info">Processing</button>
+                     <button onclick="updateOrderStatus('out_for_delivery')" class="btn-small btn-info">Out for Delivery</button>
                      <button onclick="updateOrderStatus('completed')" class="btn-small btn-primary">Completed</button>
                      <button onclick="updateOrderStatus('cancelled')" class="btn-small btn-secondary">Cancelled</button>
                   </div>
+               </div>
+               <div id="orderHistorySection" style="margin-top: 1.5rem; border-top: 2px solid var(--line); padding-top: 1.5rem;">
+                  <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Status History</label>
+                  <div id="orderHistoryList" style="font-size: 0.88rem; color: var(--steel);">Loading history...</div>
                </div>
             </div>
          </div>
@@ -1115,6 +1129,15 @@
                chat: 'Normal Message',
                inquiry: 'Send Inquiry',
                order_tracking: 'Track Order'
+            };
+
+            const STATUS_LABELS = {
+               pending: 'Pending',
+               confirmed: 'Confirmed',
+               processing: 'Processing',
+               out_for_delivery: 'Out for Delivery',
+               completed: 'Completed',
+               cancelled: 'Cancelled'
             };
 
             let isLoggedIn = localStorage.getItem('fyro_admin_logged_in') === 'true';
@@ -1224,7 +1247,10 @@
             city,
             notes,
             status,
-            created_at
+            created_at,
+            session_id,
+            updated_at,
+            tracking_message
          `)
          .order('created_at', { ascending: false });
 
@@ -1278,7 +1304,7 @@
                               <td>${order.customer_name}</td>
                               <td>${order.product_name}</td>
                               <td><span style="text-transform: capitalize;">${order.order_type}</span></td>
-                              <td><span class="status-badge status-${order.status}">${order.status}</span></td>
+                              <td><span class="status-badge status-${order.status}">${STATUS_LABELS[order.status] || order.status}</span></td>
                               <td>${new Date(order.created_at).toLocaleDateString()}</td>
                            </tr>
                         `).join('')}
@@ -1286,7 +1312,20 @@
                   </table>
                `;
             }
+async function loadOrderHistory(orderId) {
+    const { data, error } = await supabaseClient
+        .from("order_updates")
+        .select("*")
+        .eq("order_id", orderId)
+        .order("created_at", { ascending: false });
 
+    if (error) {
+        console.error("Error loading history:", error);
+        return [];
+    }
+
+    return data;
+}
          function renderOrders(orders) {
       const tbody = document.getElementById('ordersTableBody');
 
@@ -1310,7 +1349,7 @@
             <td>${order.order_type}</td>
             <td>
                <span class="status-badge status-${order.status}">
-                  ${order.status}
+                  ${STATUS_LABELS[order.status] || order.status}
                </span>
             </td>
             <td>${new Date(order.created_at).toLocaleDateString()}</td>
@@ -1361,7 +1400,7 @@
                      </div>
                      <div class="detail-row">
                         <div class="detail-label">Status</div>
-                        <div class="detail-value"><span class="status-badge status-${order.status}">${order.status}</span></div>
+                        <div class="detail-value"><span class="status-badge status-${order.status}">${STATUS_LABELS[order.status] || order.status}</span></div>
                      </div>
                      <div class="detail-row">
                         <div class="detail-label">Date</div>
@@ -1417,7 +1456,47 @@
                `;
 
                document.getElementById('orderModal').classList.add('show');
+               loadOrderHistory(orderId);
             }
+
+      function loadOrderHistory(orderId){
+
+    const order = allOrders.find(o => o.id === orderId);
+
+    const history = order.order_updates || [];
+
+    const historyDiv = document.getElementById("orderHistoryList");
+
+    if(history.length === 0){
+
+        historyDiv.innerHTML = `
+            <p>No status history.</p>
+        `;
+
+        return;
+    }
+
+    historyDiv.innerHTML = history
+    .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))
+    .map(item=>`
+
+        <div class="history-card">
+
+            <strong>${STATUS_LABELS[item.status]}</strong>
+
+            <br>
+
+            <small>
+                ${new Date(item.created_at).toLocaleString()}
+            </small>
+
+            <p>${item.message ?? ""}</p>
+
+        </div>
+
+    `).join("");
+
+}
 
             function closeOrderModal() {
                document.getElementById('orderModal').classList.remove('show');
@@ -1428,131 +1507,92 @@
 
    if (!currentOrderId) return;
 
+   const order = allOrders.find(o => o.id === currentOrderId);
+
+   if (!order) {
+      alert("Order not found.");
+      return;
+   }
+
    try {
 
-      // Get current order
-      const order = allOrders.find(o => o.id === currentOrderId);
-
-      if (!order) {
-         alert("Order not found.");
-         return;
-      }
-
-      // Update order status
-      const { error: updateError } = await supabaseClient
+      // Update order
+      const { error } = await supabaseClient
          .from("orders")
          .update({
-            status: newStatus
+            status: newStatus,
+            updated_at: new Date().toISOString()
+         })
+         .eq("id", currentOrderId)
+         .select()
+         .single();
+
+      if (error) throw error;
+
+      const trackingMessage =
+         `Order #${order.order_number}
+
+Status Updated:
+${STATUS_LABELS[newStatus]}
+
+${new Date().toLocaleString()}`;
+
+      // Save latest tracking message
+      await supabaseClient
+         .from("orders")
+         .update({
+            tracking_message: trackingMessage
          })
          .eq("id", currentOrderId);
 
-      if (updateError) throw updateError;
-
-      // Status messages
-      let trackingMessage = "";
-
-      switch (newStatus) {
-
-         case "pending":
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Hello ${order.customer_name},
-
-Your order has been received.
-
-Current Status:
-🟡 Pending
-
-We'll review your order shortly.`;
-            break;
-
-         case "confirmed":
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Hello ${order.customer_name},
-
-✅ Your order has been CONFIRMED.
-
-We'll begin preparing your order soon.
-
-Thank you for choosing FYRO Fire Extinguisher Trading.`;
-            break;
-
-         case "processing":
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Hello ${order.customer_name},
-
-⚙️ Your order is now being processed.
-
-We're preparing your order now.`;
-            break;
-
-         case "completed":
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Hello ${order.customer_name},
-
-✅ Your order has been completed.
-
-Thank you for trusting FYRO Fire Extinguisher Trading.`;
-            break;
-
-         case "cancelled":
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Hello ${order.customer_name},
-
-❌ Unfortunately your order has been cancelled.
-
-For questions, please contact our support team.`;
-            break;
-
-         default:
-            trackingMessage =
-`📦 Order #${order.order_number}
-
-Your order status is now:
-
-${newStatus.toUpperCase()}`;
+      // Save history
+  const { data: historyData, error: historyError } = await supabaseClient
+   .from("order_updates")
+   .insert([
+      {
+         order_id: currentOrderId,
+         status: newStatus,
+         message: trackingMessage
       }
+   ])
+   .select("*");
 
-      // Send chat update
+console.log("Current Order ID:", currentOrderId);
+console.log("History Insert:", historyData);
+console.log("History Error:", historyError);
+
+if (historyError) {
+   console.error(historyError);
+   throw historyError;
+}
+      // Notify customer if chat session exists
       if (order.session_id) {
 
-         const { error: chatError } = await supabaseClient
+         await supabaseClient
             .from("chat_messages")
             .insert({
                session_id: order.session_id,
                sender: "admin",
                visitor_name: "order_tracking",
                message: trackingMessage,
-               read: true
+               read: false
             });
-
-         if (chatError) {
-            console.error(chatError);
-         }
 
       }
 
+      // Reload data
       await loadOrders();
 
-      closeOrderModal();
+      await viewOrder(currentOrderId);
 
-      alert("Order updated successfully.");
+      alert("Status updated successfully.");
 
    }
-   catch (err) {
+   catch(err){
 
       console.error(err);
 
-      alert("Failed to update order.");
+      alert(err.message);
 
    }
 
@@ -1827,9 +1867,11 @@ ${newStatus.toUpperCase()}`;
                return;
          }
 
-         console.log('Loaded inquiries:', data);
+         allInquiries = data || [];
 
-         renderInquiries(data || []);
+         updateInquiryStats();
+
+         filterInquiries();
 
       } catch (err) {
          console.error('loadInquiries error:', err);
@@ -1875,7 +1917,7 @@ ${newStatus.toUpperCase()}`;
                </td>
                <td>
                   <button
-                     class="btn btn-sm btn-primary"
+                     class="btn-small btn-primary"
                      onclick="viewInquiry('${item.id}')">
                      View
                   </button>
@@ -1954,6 +1996,16 @@ ${newStatus.toUpperCase()}`;
                `;
 
                document.getElementById('inquiryModal').classList.add('show');
+
+               if (inquiry.status === 'new') {
+                  await supabaseClient
+                     .from('inquiries')
+                     .update({ status: 'read' })
+                     .eq('id', inquiryId);
+                  inquiry.status = 'read';
+                  updateInquiryStats();
+                  filterInquiries();
+               }
             }
 
             function closeInquiryModal() {
